@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.13.3] 팝업에 포샌디 API 키 입력 칸 복구 (2026-12-02)
+
+- 수정: 확장 팝업에 포샌디 연결 카드(API 키 입력, 연결 상태)가 표시되지 않던 문제. 컴포넌트는 있었지만 팝업 화면에 배치되지 않아 v1.13.2 에서는 키를 넣을 방법이 없었다.
+- 네이버 블로그 발행, 임시저장은 이 카드에 넣은 API 키로 posendy.com 작업 큐를 받아 처리한다. 브리지(npm)와 12330 포트는 이 기능에 필요 없다.
+
 ## [v1.13.1] 녹화 도구 막대 한국어화·흐름 카드 삭제 버튼·토스증권 스타일 UI (2026-10-22)
 
 1.13.0 이후 main 과 브랜치 feat/recorder-toolbar-and-flow-gate(79be434까지)에 쌓인 변경을 정식 배포한다.

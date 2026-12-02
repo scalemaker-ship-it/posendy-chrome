@@ -1,6 +1,6 @@
 {
   "name": "posendy-chrome-monorepo",
-  "version": "1.13.2",
+  "version": "1.13.3",
   "private": true,
   "author": "hangye (upstream), cw02326 (posendy-chrome fork)",
   "repository": {

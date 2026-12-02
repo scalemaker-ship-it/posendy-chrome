@@ -18,6 +18,9 @@
       </header>
 
       <div class="pv-scroll">
+        <!-- 포샌디 API 키 연결 (네이버 블로그 발행 큐). 브리지/포트와 무관하게 동작한다. -->
+        <PosendyPanel />
+
         <!-- 연결 상태 -->
         <section class="ac-card pv-card">
           <div class="pv-status">
