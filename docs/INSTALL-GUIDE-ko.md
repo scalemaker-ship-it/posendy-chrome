@@ -267,7 +267,7 @@ posendy-chrome-bridge doctor
 한 줄 설치가 실패하면, 아래 두 줄을 차례로 실행해도 결과는 같습니다.
 
 ```
-npm install -g posendy-chrome-bridge
+npm install -g https://github.com/scalemaker-ship-it/posendy-chrome/releases/download/v1.13.3/posendy-chrome-bridge-1.13.3.tgz
 ```
 
 ```

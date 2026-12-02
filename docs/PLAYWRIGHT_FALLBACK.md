@@ -6,7 +6,7 @@
 
 ```bash
 # 1. bridge 설치
-npm i -g posendy-chrome-bridge
+npm i -g https://github.com/scalemaker-ship-it/posendy-chrome/releases/download/v1.13.3/posendy-chrome-bridge-1.13.3.tgz
 
 # 2. fallback transport 활성화 (env var)
 export MCP_PLAYWRIGHT_FALLBACK=1
