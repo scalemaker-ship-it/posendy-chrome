@@ -25,13 +25,23 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  (' + detail + ')' : ''}`);
 };
 async function api(method, p, body, headers = {}) {
-  const res = await fetch(BASE + p, {
-    method,
-    headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json', ...headers },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : {} };
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const res = await fetch(BASE + p, {
+        method,
+        headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json', ...headers },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const text = await res.text();
+      return { status: res.status, body: text ? JSON.parse(text) : {} };
+    } catch (e) {
+      last = e;
+      console.log(`  (node fetch 재시도 ${i + 1}: ${e?.cause?.code || e?.cause?.message || e?.message})`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+  throw last;
 }
 
 const label = `${process.platform} ${os.release()}`;

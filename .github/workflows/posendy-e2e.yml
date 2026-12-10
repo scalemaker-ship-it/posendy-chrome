@@ -6,6 +6,11 @@ name: posendy-e2e
 on:
   workflow_dispatch:
     inputs:
+      os:
+        description: '돌릴 OS (all, windows-latest, macos-latest)'
+        type: string
+        required: false
+        default: 'all'
       zip_url:
         description: '확장 zip 주소'
         type: string
@@ -18,7 +23,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os == 'all' && '["windows-latest","macos-latest"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
