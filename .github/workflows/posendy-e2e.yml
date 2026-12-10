@@ -1,0 +1,52 @@
+# 포샌디 확장 실사용 테스트: 깨끗한 윈도우, 맥 머신의 실제 크롬(Chromium)에
+# posendy.com 에서 받은 확장을 설치하고, API 키 연결과 네이버 작업 수신, 결과 보고까지 확인한다.
+# 같은 테스트 워크스페이스를 쓰므로 OS 별로 하나씩 차례로 돈다.
+name: posendy-e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: '확장 zip 주소'
+        type: string
+        required: false
+        default: 'https://posendy.com/downloads/posendy-chrome-extension.zip'
+
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Playwright 설치
+        shell: bash
+        run: |
+          mkdir -p e2e && cd e2e && npm init -y >/dev/null && npm i playwright@1 >/dev/null
+          npx playwright install chromium
+      - name: 확장 내려받기
+        shell: bash
+        run: |
+          curl -fsSL "${{ inputs.zip_url }}" -o ext.zip
+          mkdir -p ext && cd ext && unzip -q ../ext.zip
+          ls ext 2>/dev/null; ls
+      - name: 실사용 테스트
+        shell: bash
+        env:
+          POSENDY_TEST_KEY: ${{ secrets.POSENDY_TEST_KEY }}
+          POSENDY_TEST_ACCOUNT: ${{ secrets.POSENDY_TEST_ACCOUNT }}
+        run: |
+          cp scripts/ci/posendy-e2e.mjs e2e/
+          cd e2e && node posendy-e2e.mjs ../ext/posendy ../e2e-out-${{ matrix.os }}
+      - name: 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.os }}
+          path: e2e-out-${{ matrix.os }}
