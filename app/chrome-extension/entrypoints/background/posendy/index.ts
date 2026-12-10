@@ -12,7 +12,15 @@ const ALARM = 'posendy-poll';
 const POLL_MINUTES = 0.5;
 const VERSION = chrome.runtime.getManifest().version;
 
-export type PosendySettings = { apiKey?: string; baseUrl?: string; lastHeartbeat?: string; lastResult?: string; lastError?: string; workspace?: string };
+export type PosendySettings = {
+  apiKey?: string;
+  baseUrl?: string;
+  lastHeartbeat?: string;
+  lastResult?: string;
+  lastError?: string;
+  workspace?: string;
+  naverBlog?: string;
+};
 export type PosendyJob = {
   id: string;
   blogId: string;
@@ -28,6 +36,29 @@ export type PosendyJob = {
 const DEFAULT_BASE = 'https://posendy.com';
 let running = false;
 
+/* Which Naver blog this browser is signed in to. blog.naver.com/MyBlog.naver redirects to
+   blog.naver.com/<own blog id> when signed in, to the login page otherwise. The server uses it to
+   hand this browser only the jobs of its own blog, so one workspace can run several Naver accounts
+   (one Chrome profile per account) without the browsers taking each other's jobs. */
+const NAVER_ID_TTL_MS = 5 * 60 * 1000;
+let naverId: { id: string; at: number } | null = null;
+export async function signedInNaverBlog(force = false): Promise<string> {
+  if (!force && naverId && Date.now() - naverId.at < NAVER_ID_TTL_MS) return naverId.id;
+  let id = '';
+  try {
+    const r = await fetch('https://blog.naver.com/MyBlog.naver', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const m = /^https:\/\/(?:m\.)?blog\.naver\.com\/([A-Za-z0-9_-]+)\/?(?:[?#]|$)/.exec(r.url);
+    if (m && !/^(MyBlog|PostList|PostView)/i.test(m[1])) id = m[1].toLowerCase();
+  } catch {
+    /* offline or blocked: report nothing, the server then hands out any job */
+  }
+  naverId = { id, at: Date.now() };
+  return id;
+}
+
 export async function getSettings(): Promise<PosendySettings> {
   const r = await chrome.storage.local.get(POSENDY_STORAGE_KEY);
   return (r[POSENDY_STORAGE_KEY] as PosendySettings) || {};
@@ -42,7 +73,13 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!s.apiKey) throw new Error('no_api_key');
   const res = await fetch(`${(s.baseUrl || DEFAULT_BASE).replace(/\/$/, '')}${path}`, {
     ...init,
-    headers: { authorization: `Bearer ${s.apiKey}`, 'content-type': 'application/json', 'x-posendy-ext': VERSION, ...(init?.headers || {}) },
+    headers: {
+      authorization: `Bearer ${s.apiKey}`,
+      'content-type': 'application/json',
+      'x-posendy-ext': VERSION,
+      'x-posendy-naver': await signedInNaverBlog(),
+      ...(init?.headers || {}),
+    },
   });
   const text = await res.text();
   const body = text ? JSON.parse(text) : {};
@@ -52,7 +89,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Popup "연결 확인": validates the key and returns the workspace name + naver accounts. */
 export async function testConnection() {
-  const me = await api<{ workspace: { id: string; name: string }; accounts: { username: string; projectName?: string }[] }>('/api/ext/me');
+  const me = await api<{
+    workspace: { id: string; name: string };
+    accounts: { username: string; projectName?: string }[];
+  }>('/api/ext/me');
   await saveSettings({ workspace: me.workspace.name, lastError: undefined });
   return me;
 }
@@ -68,7 +108,12 @@ async function waitTabComplete(tabId: number, timeoutMs = 30000) {
 }
 
 async function mainWorld<T>(tabId: number, func: (...a: any[]) => T, args: any[] = []): Promise<T> {
-  const [r] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func, args });
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func,
+    args,
+  });
   return r?.result as T;
 }
 
@@ -80,15 +125,26 @@ async function runJob(job: PosendyJob) {
     const loaded = await waitTabComplete(tabId);
     if (/nid\.naver\.com|\/login/i.test(loaded.url || '')) {
       await chrome.tabs.update(tabId, { active: true });
-      return { status: 'needs_login' as const, error: '네이버 로그인이 필요해요. 열린 탭에서 로그인해 주세요.' };
+      return {
+        status: 'needs_login' as const,
+        error: '네이버 로그인이 필요해요. 열린 탭에서 로그인해 주세요.',
+      };
     }
     // the editor is a SPA; give it a moment, then hand the job over
     await new Promise((r) => setTimeout(r, 2500));
-    await mainWorld(tabId, (j: PosendyJob) => {
-      (window as any).__posendyJob = j;
-      (window as any).__posendyResult = { id: j.id, status: 'running' };
-    }, [job]);
-    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['/inject-scripts/naver-publish.js'] });
+    await mainWorld(
+      tabId,
+      (j: PosendyJob) => {
+        (window as any).__posendyJob = j;
+        (window as any).__posendyResult = { id: j.id, status: 'running' };
+      },
+      [job],
+    );
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      files: ['/inject-scripts/naver-publish.js'],
+    });
     const t0 = Date.now();
     let last: any = {};
     while (Date.now() - t0 < 6 * 60 * 1000) {
@@ -99,18 +155,21 @@ async function runJob(job: PosendyJob) {
       if (cur.url && /blog\.naver\.com\/[^/]+\/(\d{6,})/.test(cur.url)) {
         return { status: 'done' as const, url: cur.url.split('?')[0] };
       }
-      if (cur.url && /PostView|logNo=/.test(cur.url)) return { status: 'done' as const, url: cur.url };
+      if (cur.url && /PostView|logNo=/.test(cur.url))
+        return { status: 'done' as const, url: cur.url };
       try {
         last = await mainWorld(tabId, () => (window as any).__posendyResult);
       } catch {
         continue; // page navigating
       }
-      if (last?.status === 'failed') return { status: 'failed' as const, error: last.error, step: last.step };
+      if (last?.status === 'failed')
+        return { status: 'failed' as const, error: last.error, step: last.step };
       if (last?.status === 'needs_login') {
         await chrome.tabs.update(tabId, { active: true });
         return { status: 'needs_login' as const, error: last.error };
       }
-      if (last?.status === 'done') return { status: 'done' as const, url: last.url, mode: last.mode };
+      if (last?.status === 'done')
+        return { status: 'done' as const, url: last.url, mode: last.mode };
       await saveSettings({ lastResult: `${job.id}: ${last?.step || 'running'}` });
     }
     return { status: 'failed' as const, error: 'timeout', step: last?.step };
@@ -119,11 +178,14 @@ async function runJob(job: PosendyJob) {
     // keep the tab when the person must log in; otherwise close it to leave no trace
     let parked = false;
     try {
-      parked = Boolean(await mainWorld(tabId, () => (window as any).__posendyResult?.status === 'needs_login'));
+      parked = Boolean(
+        await mainWorld(tabId, () => (window as any).__posendyResult?.status === 'needs_login'),
+      );
     } catch {
       /* navigated */
     }
-    if (final && !parked && !/nid\.naver\.com/.test(final.url || '')) await chrome.tabs.remove(tabId).catch(() => undefined);
+    if (final && !parked && !/nid\.naver\.com/.test(final.url || ''))
+      await chrome.tabs.remove(tabId).catch(() => undefined);
   }
 }
 
@@ -134,11 +196,21 @@ export async function pollOnce(): Promise<void> {
   running = true;
   try {
     const r = await api<{ job: PosendyJob | null; pending: number }>('/api/ext/jobs?claim=1');
-    await saveSettings({ lastHeartbeat: new Date().toISOString(), lastError: undefined });
+    await saveSettings({
+      lastHeartbeat: new Date().toISOString(),
+      lastError: undefined,
+      naverBlog: naverId?.id || undefined,
+    });
     if (!r.job) return;
     const out = await runJob(r.job);
-    await api(`/api/ext/jobs/${encodeURIComponent(r.job.id)}`, { method: 'POST', body: JSON.stringify(out) });
-    await saveSettings({ lastResult: `${r.job.title}: ${out.status}${out.status === 'failed' ? ' (' + out.error + ')' : ''}` });
+    if (out.status === 'needs_login') naverId = null;
+    await api(`/api/ext/jobs/${encodeURIComponent(r.job.id)}`, {
+      method: 'POST',
+      body: JSON.stringify(out),
+    });
+    await saveSettings({
+      lastResult: `${r.job.title}: ${out.status}${out.status === 'failed' ? ' (' + out.error + ')' : ''}`,
+    });
   } catch (e: any) {
     await saveSettings({ lastError: e?.message || String(e) });
   } finally {
@@ -161,6 +233,7 @@ export function initPosendyBridge() {
           await saveSettings({ apiKey: msg.apiKey, baseUrl: msg.baseUrl || DEFAULT_BASE });
           return testConnection();
         case 'posendy:test':
+          await signedInNaverBlog(true);
           return testConnection();
         case 'posendy:pollNow':
           await pollOnce();

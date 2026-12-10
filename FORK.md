@@ -40,8 +40,8 @@ upstream diff → [`UPSTREAM_DIFF.md`](./UPSTREAM_DIFF.md)
 ## Install
 
 ```bash
-# 1. bridge (npm)
-npm i -g posendy-chrome-bridge
+# 1. bridge (설치 스크립트)
+curl -fsSL https://posendy.com/install/chrome-mcp.sh | bash   # 윈도우: irm https://posendy.com/install/chrome-mcp.ps1 | iex (npm 레지스트리에는 없음, npm i -g 는 404)
 
 # 2. extension (Chrome Web Store 사용 안 함 — Releases 의 .zip 사이드로드)
 # https://github.com/scalemaker-ship-it/posendy-chrome/releases 에서 latest .zip 다운로드

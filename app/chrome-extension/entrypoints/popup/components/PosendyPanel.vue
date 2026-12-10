@@ -8,19 +8,38 @@
           <span class="posendy-status">{{ online ? '연결됨' : '확인 중' }}</span>
           <span v-if="settings.workspace" class="posendy-muted">{{ settings.workspace }}</span>
         </div>
-        <p class="posendy-muted">마지막 확인: {{ settings.lastHeartbeat ? fmt(settings.lastHeartbeat) : '아직 없음' }}</p>
+        <p class="posendy-muted"
+          >마지막 확인: {{ settings.lastHeartbeat ? fmt(settings.lastHeartbeat) : '아직 없음' }}</p
+        >
+        <p class="posendy-muted"
+          >이 브라우저의 네이버 블로그:
+          {{ settings.naverBlog || '로그인 안 됨 (모든 블로그 작업을 받음)' }}</p
+        >
         <p v-if="settings.lastResult" class="posendy-muted">최근 작업: {{ settings.lastResult }}</p>
         <p v-if="settings.lastError" class="posendy-error">{{ settings.lastError }}</p>
         <div class="posendy-actions">
           <button class="posendy-btn" :disabled="busy" @click="pollNow">지금 확인</button>
-          <button class="posendy-btn posendy-btn--ghost" :disabled="busy" @click="disconnect">연결 끊기</button>
+          <button class="posendy-btn posendy-btn--ghost" :disabled="busy" @click="disconnect"
+            >연결 끊기</button
+          >
         </div>
       </template>
       <template v-else>
-        <p class="posendy-muted">posendy.com 대시보드 &gt; API 키에서 만든 키를 넣으면, 네이버 블로그 글을 이 크롬에서 올려요.</p>
-        <input v-model="key" class="posendy-input" type="password" placeholder="psd_live_..." autocomplete="off" />
+        <p class="posendy-muted"
+          >posendy.com 대시보드 &gt; API 키에서 만든 키를 넣으면, 네이버 블로그 글을 이 크롬에서
+          올려요.</p
+        >
+        <input
+          v-model="key"
+          class="posendy-input"
+          type="password"
+          placeholder="psd_live_..."
+          autocomplete="off"
+        />
         <div class="posendy-actions">
-          <button class="posendy-btn" :disabled="busy || !key.startsWith('psd_')" @click="connect">연결</button>
+          <button class="posendy-btn" :disabled="busy || !key.startsWith('psd_')" @click="connect"
+            >연결</button
+          >
         </div>
         <p v-if="error" class="posendy-error">{{ error }}</p>
       </template>
@@ -31,7 +50,14 @@
 <script lang="ts" setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
-type Settings = { apiKey?: string; workspace?: string; lastHeartbeat?: string; lastResult?: string; lastError?: string };
+type Settings = {
+  apiKey?: string;
+  workspace?: string;
+  lastHeartbeat?: string;
+  lastResult?: string;
+  lastError?: string;
+  naverBlog?: string;
+};
 const settings = ref<Settings>({});
 const key = ref('');
 const busy = ref(false);
@@ -42,7 +68,8 @@ const online = computed(() => {
   const t = settings.value.lastHeartbeat ? Date.parse(settings.value.lastHeartbeat) : 0;
   return Boolean(t) && Date.now() - t < 2 * 60 * 1000 && !settings.value.lastError;
 });
-const fmt = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 
 async function send(type: string, extra: Record<string, unknown> = {}) {
   const r = await chrome.runtime.sendMessage({ type, ...extra });
