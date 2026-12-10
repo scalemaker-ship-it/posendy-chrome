@@ -1,6 +1,6 @@
 # POSENDY Chrome: 크롬 웹스토어 등록 자료
 
-제출 파일: `store/posendy-chrome-store-v1.13.1.zip` (`scripts/pack-store.sh` 로 생성, manifest `key` 제거)
+제출 파일: `store/posendy-chrome-store-v1.13.4.zip` (2026-12-11 업데이트 업로드 대상, 스토어 게시본은 1.13.1). 이전: `store/posendy-chrome-store-v1.13.1.zip` (`scripts/pack-store.sh` 로 생성, manifest `key` 제거)
 
 ## 1. 스토어 등록정보 (Store listing)
 
