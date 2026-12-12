@@ -6,6 +6,10 @@
  * background tab → injects inject-scripts/naver-publish.js in the page's MAIN world → polls
  * window.__posendyResult → reports the outcome (POST /api/ext/jobs/<id>). If Naver asks for a
  * login the job is parked as `needs_login` and the tab is left open for the person.
+ *
+ * Naver Clip jobs (kind "naver_clip") open clipcreators.naver.com/web/upload instead and run
+ * inject-scripts/naver-clip-publish.js (result in window.__posendyClipResult). The server only hands
+ * them to a browser that sends x-posendy-caps: naver_clip and the matching clip id in x-posendy-clip.
  */
 export const POSENDY_STORAGE_KEY = 'posendy_bridge';
 const ALARM = 'posendy-poll';
@@ -20,9 +24,12 @@ export type PosendySettings = {
   lastError?: string;
   workspace?: string;
   naverBlog?: string;
+  /** Naver Clip channel this browser is signed in to, "@id (nickname)" for the popup. */
+  naverClip?: string;
 };
 export type PosendyJob = {
   id: string;
+  kind?: 'naver_blog';
   blogId: string;
   title: string;
   content: string;
@@ -32,6 +39,30 @@ export type PosendyJob = {
   mode: 'publish' | 'draft';
   media: { url: string; type: 'image' | 'video'; name?: string }[];
 };
+export type PosendyClipJob = {
+  id: string;
+  kind: 'naver_clip';
+  clipId: string;
+  title: string;
+  retry?: boolean;
+  media: { url: string; type: 'image' | 'video'; name?: string }[];
+  clip: {
+    description: string;
+    tags: string[];
+    category?: { firstCategory: string; secondCategory: string };
+    aiGenerated: boolean;
+    scheduledAt?: string;
+  };
+};
+type JobOutcome = {
+  status: 'done' | 'failed' | 'needs_login';
+  url?: string;
+  error?: string;
+  step?: string;
+  mode?: string;
+};
+/** Job kinds this extension can run besides Naver Blog; the server keeps other kinds away from it. */
+const CAPS = 'naver_clip';
 
 const DEFAULT_BASE = 'https://posendy.com';
 let running = false;
@@ -59,6 +90,32 @@ export async function signedInNaverBlog(force = false): Promise<string> {
   return id;
 }
 
+/* Which Naver Clip channels this browser is signed in to. studio-api answers /profiles/self with the
+   profiles of the signed-in Naver account (an array; empty or an error when signed out). The server only
+   hands a clip job to a browser that reports that job's clip id. */
+let clipIds: { ids: string[]; label: string; at: number } | null = null;
+export async function signedInNaverClip(force = false): Promise<string[]> {
+  if (!force && clipIds && Date.now() - clipIds.at < NAVER_ID_TTL_MS) return clipIds.ids;
+  let ids: string[] = [];
+  let label = '';
+  try {
+    const r = await fetch('https://studio-api.clip.naver.com/studio/webapi/profiles/self', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const body = r.ok ? await r.json() : null;
+    if (Array.isArray(body)) {
+      const ps = body.filter((p: any) => typeof p?.clipId === 'string' && p.clipId);
+      ids = ps.map((p: any) => String(p.clipId).toLowerCase());
+      label = ps.map((p: any) => `@${p.clipId}${p.nickname ? ` (${p.nickname})` : ''}`).join(', ');
+    }
+  } catch {
+    /* offline, blocked or signed out: no clip jobs for this browser */
+  }
+  clipIds = { ids, label, at: Date.now() };
+  return ids;
+}
+
 export async function getSettings(): Promise<PosendySettings> {
   const r = await chrome.storage.local.get(POSENDY_STORAGE_KEY);
   return (r[POSENDY_STORAGE_KEY] as PosendySettings) || {};
@@ -78,6 +135,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       'content-type': 'application/json',
       'x-posendy-ext': VERSION,
       'x-posendy-naver': await signedInNaverBlog(),
+      'x-posendy-clip': (await signedInNaverClip()).join(','),
+      'x-posendy-caps': CAPS,
       ...(init?.headers || {}),
     },
   });
@@ -115,6 +174,101 @@ async function mainWorld<T>(tabId: number, func: (...a: any[]) => T, args: any[]
     args,
   });
   return r?.result as T;
+}
+
+/** Naver Clip: upload page in a background tab, in-page script does upload → encoding wait → publish. */
+async function runClipJob(job: PosendyClipJob): Promise<JobOutcome> {
+  const tab = await chrome.tabs.create({
+    url: 'https://clipcreators.naver.com/web/upload',
+    active: false,
+  });
+  const tabId = tab.id!;
+  let parked = false;
+  const start = async () => {
+    await mainWorld(
+      tabId,
+      (j: PosendyClipJob) => {
+        (window as any).__posendyClipJob = j;
+        if (!(window as any).__posendyClipResult)
+          (window as any).__posendyClipResult = { id: j.id, status: 'running' };
+      },
+      [job],
+    );
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      files: ['/inject-scripts/naver-clip-publish.js'],
+    });
+  };
+  try {
+    const loaded = await waitTabComplete(tabId);
+    if (/nid\.naver\.com|\/login/i.test(loaded.url || '')) {
+      parked = true;
+      await chrome.tabs.update(tabId, { active: true });
+      return {
+        status: 'needs_login',
+        error: '네이버 로그인이 필요해요. 열린 탭에서 로그인해 주세요.',
+        step: 'login',
+      };
+    }
+    await new Promise((r) => setTimeout(r, 2500));
+    await start();
+    // download + upload (5 min) + encoding (10 min) + publish, with room to spare
+    const t0 = Date.now();
+    let last: any = {};
+    let restarts = 0;
+    while (Date.now() - t0 < 20 * 60 * 1000) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const cur = await chrome.tabs.get(tabId).catch(() => null);
+      if (!cur) return { status: 'failed', error: '클립 업로드 탭이 닫혔어요.', step: last?.step };
+      if (/nid\.naver\.com/.test(cur.url || '')) {
+        parked = true;
+        await chrome.tabs.update(tabId, { active: true });
+        return {
+          status: 'needs_login',
+          error: '네이버 로그인이 필요해요. 열린 탭에서 로그인해 주세요.',
+          step: 'login',
+        };
+      }
+      let r: any;
+      try {
+        r = await mainWorld(tabId, () => (window as any).__posendyClipResult);
+      } catch {
+        continue; // page navigating
+      }
+      if (!r && cur.status === 'complete' && /clipcreators\.naver\.com/.test(cur.url || '')) {
+        // the page reloaded or moved on: run the script again, it finds the draft by its file name
+        if (restarts++ >= 2)
+          return {
+            status: 'failed',
+            error: '클립 업로드 화면이 계속 바뀌어 멈췄어요.',
+            step: last?.step,
+          };
+        await start().catch(() => undefined);
+        continue;
+      }
+      if (!r) continue;
+      last = r;
+      if (r.status === 'failed') return { status: 'failed', error: r.error, step: r.step };
+      if (r.status === 'needs_login') {
+        parked = true;
+        await chrome.tabs.update(tabId, { active: true });
+        return { status: 'needs_login', error: r.error, step: r.step };
+      }
+      if (r.status === 'done') return { status: 'done', url: r.url, mode: r.mode, step: r.step };
+      await saveSettings({
+        lastResult: `${job.id}: 클립 ${r.step || 'running'}${r.encoding ? ' ' + r.encoding : ''}`,
+      });
+    }
+    return {
+      status: 'failed',
+      error: '클립 올리기가 20분 안에 끝나지 않았어요.',
+      step: last?.step,
+    };
+  } finally {
+    // keep the tab when the person must log in; otherwise close it to leave no trace
+    if (!parked) await chrome.tabs.remove(tabId).catch(() => undefined);
+  }
 }
 
 async function runJob(job: PosendyJob) {
@@ -195,15 +349,22 @@ export async function pollOnce(): Promise<void> {
   if (!s.apiKey) return;
   running = true;
   try {
-    const r = await api<{ job: PosendyJob | null; pending: number }>('/api/ext/jobs?claim=1');
+    const r = await api<{ job: PosendyJob | PosendyClipJob | null; pending: number }>(
+      '/api/ext/jobs?claim=1',
+    );
     await saveSettings({
       lastHeartbeat: new Date().toISOString(),
       lastError: undefined,
       naverBlog: naverId?.id || undefined,
+      naverClip: clipIds?.label || undefined,
     });
     if (!r.job) return;
-    const out = await runJob(r.job);
-    if (out.status === 'needs_login') naverId = null;
+    const out: JobOutcome =
+      r.job.kind === 'naver_clip' ? await runClipJob(r.job) : await runJob(r.job);
+    if (out.status === 'needs_login') {
+      naverId = null;
+      clipIds = null;
+    }
     await api(`/api/ext/jobs/${encodeURIComponent(r.job.id)}`, {
       method: 'POST',
       body: JSON.stringify(out),
@@ -234,6 +395,8 @@ export function initPosendyBridge() {
           return testConnection();
         case 'posendy:test':
           await signedInNaverBlog(true);
+          await signedInNaverClip(true);
+          await saveSettings({ naverClip: clipIds?.label || undefined });
           return testConnection();
         case 'posendy:pollNow':
           await pollOnce();

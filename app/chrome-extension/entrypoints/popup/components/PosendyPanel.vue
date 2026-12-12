@@ -15,6 +15,10 @@
           >이 브라우저의 네이버 블로그:
           {{ settings.naverBlog || '로그인 안 됨 (모든 블로그 작업을 받음)' }}</p
         >
+        <p class="posendy-muted"
+          >이 브라우저의 네이버 클립:
+          {{ settings.naverClip || '로그인 안 됨 (클립 작업을 받지 않음)' }}</p
+        >
         <p v-if="settings.lastResult" class="posendy-muted">최근 작업: {{ settings.lastResult }}</p>
         <p v-if="settings.lastError" class="posendy-error">{{ settings.lastError }}</p>
         <div class="posendy-actions">
@@ -26,8 +30,8 @@
       </template>
       <template v-else>
         <p class="posendy-muted"
-          >posendy.com 대시보드 &gt; API 키에서 만든 키를 넣으면, 네이버 블로그 글을 이 크롬에서
-          올려요.</p
+          >posendy.com 대시보드 &gt; API 키에서 만든 키를 넣으면, 네이버 블로그 글과 네이버 클립
+          영상을 이 크롬에서 올려요.</p
         >
         <input
           v-model="key"
@@ -57,6 +61,7 @@ type Settings = {
   lastResult?: string;
   lastError?: string;
   naverBlog?: string;
+  naverClip?: string;
 };
 const settings = ref<Settings>({});
 const key = ref('');
